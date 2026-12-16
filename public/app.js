@@ -39,12 +39,6 @@ const find = id => state.counters.find(c => c.id === id);
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); }
   catch { toast('Could not save. Your browser is blocking storage.'); }
-  badge();
-}
-async function badge() {
-  if (!navigator.setAppBadge) return;
-  const c = find(state.pin);
-  try { c && count(c) ? await navigator.setAppBadge(count(c)) : await navigator.clearAppBadge(); } catch {}
 }
 function theme() {
   const dark = state.theme === 'dark' || (state.theme === 'device' && darkDevice.matches);
@@ -63,7 +57,6 @@ function render(animateFrom) {
       <p class="facts">${install ? 'Tap Share, then Add to Home Screen, and open it from there. The installed app keeps its own data, so anything you enter here will not&nbsp;follow.' : 'Pick the day it began and Since will keep&nbsp;count.'}</p></div>
       <button class="btn ${install ? '' : 'solid'}" data-do="new">${install ? 'Use it here anyway' : 'Set a start date'}</button></section>`;
   } else {
-    const ask = navigator.setAppBadge && 'Notification' in window && Notification.permission === 'default' && (standalone() || !isApple);
     home.innerHTML = state.counters.map(c => {
       const n = count(c), best = Math.max(n, ...c.history.map(h => between(h.start, h.end)));
       return `<section class="page" data-id="${c.id}" aria-label="${esc(c.name)}"><div class="count">
@@ -71,8 +64,7 @@ function render(animateFrom) {
         <h2 class="lead"><span class="sr">${n} </span>${n === 1 ? 'day' : 'days'} ${esc(c.name)}</h2>
         <p class="facts">Started ${nice(c.start)}<br>Longest streak: ${days(best)}</p></div>
         <div class="row"><button class="link" data-do="edit">Edit</button><button class="link" data-do="history">History</button>
-        ${state.counters.length > 1 ? (c.id === state.pin ? '<span class="link" style="text-decoration:none;display:flex;align-items:center">On app icon</span>' : '<button class="link" data-do="pin">Show on app icon</button>') : ''}</div>
-        ${ask ? '<button class="btn solid" data-do="badge">Show the count on my app icon</button>' : ''}
+        </div>
         ${n ? '<button class="btn" data-do="reset">Reset</button>' : '<p class="btn" style="border-style:dashed">Today is Day 0</p>'}</section>`;
     }).join('');
     const i = state.counters.findIndex(c => c.id === current);
@@ -106,18 +98,11 @@ $('#home').addEventListener('click', e => {
   const b = e.target.closest('[data-do]'); if (!b) return;
   const c = find(b.closest('.page').dataset.id);
   ({
-    new: () => editor(), edit: () => editor(c), history: () => history(c), reset: () => reset(c), badge: askBadge,
-    pin: () => { state.pin = c.id; save(); render(); toast('This count now shows on your app icon.'); }
+    new: () => editor(), edit: () => editor(c), history: () => history(c), reset: () => reset(c)
   })[b.dataset.do]();
 });
 $('#add').onclick = () => editor();
 $('#menu').onclick = () => settings();
-
-async function askBadge() {
-  const p = await Notification.requestPermission();
-  await badge(); render();
-  toast(p === 'granted' ? 'Done. Open Since each day to refresh the number.' : 'Not allowed. You can change this in your device notification settings.');
-}
 
 /* Sheets */
 const sheet = $('#sheet');
@@ -255,14 +240,8 @@ function history(c) {
   if (c.history.length) $('#undo', sheet).onclick = () => { sheet.close(); undo(c); };
 }
 function settings() {
-  const perm = 'Notification' in window ? Notification.permission : 'none';
-  const msg = !navigator.setAppBadge ? (isApple && !standalone() ? 'Add Since to your Home Screen to show the count on its&nbsp;icon.' : 'This browser cannot show a number on the app&nbsp;icon.')
-    : perm === 'granted' ? 'On. The number refreshes whenever you open&nbsp;Since.'
-    : perm === 'denied' ? 'Off. Allow notifications for Since in your device settings to turn it&nbsp;on.'
-    : 'Your device asks for notification permission to show the number. Since never sends&nbsp;notifications.';
   open('Settings', `
     <div><p class="label">Appearance</p><div class="seg">${['light', 'dark', 'device'].map(t => `<button data-t="${t}" aria-pressed="${state.theme === t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
-    <div><p class="label">Count on app icon</p><p>${msg}</p>${navigator.setAppBadge && perm === 'default' ? '<button class="btn solid" id="bd" style="margin-top:16px">Turn it on</button>' : ''}</div>
     <div><p class="label">Your data</p><p>Everything stays on this device. Deleting the app deletes your counts, so keep a&nbsp;backup.</p>
       <div style="margin-top:16px"><button class="btn" id="out">Save a backup</button><button class="btn" id="in">Restore a backup</button></div>
       <input type="file" id="file" accept=".txt,.json,text/plain,application/json" aria-label="Backup file" hidden><p class="error" id="ferr" role="alert" hidden>That file is not a Since&nbsp;backup.</p></div>`);
@@ -270,7 +249,6 @@ function settings() {
     state.theme = b.dataset.t; save(); theme();
     sheet.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
-  if ($('#bd', sheet)) $('#bd', sheet).onclick = async () => { await askBadge(); settings(); };
   $('#out', sheet).onclick = async () => {
     const file = new File([JSON.stringify(state, null, 2)], `since-backup-${today()}.txt`, { type: 'text/plain' });
     if (isApple && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); } catch {} return; }
@@ -302,10 +280,11 @@ function toast(text, action, fn) {
 }
 
 /* Keep the day right, even if the app stays open past midnight */
-function tick() { badge(); if (today() !== shownDay) { shownDay = today(); render(); } }
+function tick() { if (today() !== shownDay) { shownDay = today(); render(); } }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 setInterval(tick, 30000);
 addEventListener('resize', () => { const i = state.counters.findIndex(c => c.id === current); if (i > 0) $('#home').scrollTo({ left: i * $('#home').clientWidth, behavior: 'instant' }); });
 darkDevice.addEventListener('change', theme);
-theme(); render(0); badge();
+theme(); render(0);
+navigator.clearAppBadge?.().catch(() => {}); // Removes the number older versions put on the icon.
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
